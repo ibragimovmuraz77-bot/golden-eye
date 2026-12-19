@@ -9,20 +9,17 @@
     html, body {
       width: 100%;
       height: 100%;
-      background: #06040a;
+      background: #07040d;
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       touch-action: manipulation;
     }
-    pre#screen {
-      white-space: pre;
-      line-height: 1.02;
-      letter-spacing: 0.02em;
-      user-select: none;
-      transform-origin: center center;
+    canvas {
+      width: 100vw;
+      height: 100vh;
+      display: block;
     }
     .hud {
       position: fixed;
@@ -31,140 +28,95 @@
       transform: translateX(-50%);
       display: flex;
       gap: 8px;
-      align-items: center;
       padding: 6px 12px;
       border-radius: 999px;
-      background: rgba(14, 10, 20, 0.72);
-      border: 1px solid rgba(255, 210, 120, 0.25);
-      color: #f6e7c1;
-      font-size: 12px;
+      background: rgba(16, 10, 24, 0.78);
+      border: 1px solid rgba(255, 215, 110, 0.35);
+      color: #fff3d1;
+      font: 12px system-ui, -apple-system, sans-serif;
       opacity: 1;
       transition: opacity 0.35s ease;
-      z-index: 20;
+      z-index: 10;
     }
     .hud.hidden { opacity: 0; pointer-events: none; }
     .hud button {
-      background: rgba(255, 200, 90, 0.16);
-      color: #f6e7c1;
-      border: 1px solid rgba(255, 210, 120, 0.3);
+      background: rgba(255, 195, 70, 0.2);
+      color: #fff3d1;
+      border: 1px solid rgba(255, 215, 110, 0.4);
       border-radius: 999px;
-      padding: 4px 10px;
+      padding: 4px 11px;
       font: inherit;
       cursor: pointer;
     }
   </style>
 </head>
 <body>
-  <pre id="screen"></pre>
+  <canvas id="c"></canvas>
   <div class="hud" id="hud">
     <button id="playBtn" type="button">Pauza</button>
-    <button id="soundBtn" type="button">Səs: Bağlı</button>
-    <button id="heartJumpBtn" type="button">Ürək</button>
+    <button id="heartBtn" type="button">Ürək</button>
   </div>
 
   <script>
-    const RAMP = " .:-=+*#%@";
-    const screen = document.getElementById("screen");
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d", { alpha: false });
     const hud = document.getElementById("hud");
     const playBtn = document.getElementById("playBtn");
-    const soundBtn = document.getElementById("soundBtn");
-    const heartJumpBtn = document.getElementById("heartJumpBtn");
+    const heartBtn = document.getElementById("heartBtn");
 
-    let cols = 120;
-    let rows = 44;
-    let starX, starY, starPhase, starSpeed, starBright;
-
-    function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
-    function smoothstep(e0, e1, x) {
-      const t = clamp((x - e0) / (e1 - e0 || 1e-6), 0, 1);
-      return t * t * (3 - 2 * t);
-    }
-
-    function initStars(n) {
-      starX = new Float32Array(n);
-      starY = new Float32Array(n);
-      starPhase = new Float32Array(n);
-      starSpeed = new Float32Array(n);
-      starBright = new Float32Array(n);
-      let s = 20261219;
-      const rand = () => {
-        s = (s * 1664525 + 1013904223) >>> 0;
-        return s / 4294967296;
-      };
-      for (let i = 0; i < n; i++) {
-        starX[i] = rand() * 2 - 1;
-        starY[i] = rand() * 2 - 1;
-        starPhase[i] = rand() * Math.PI * 2;
-        starSpeed[i] = 2.4 + rand() * 5.2;
-        starBright[i] = rand() > 0.85 ? 1.35 : 0.85;
-      }
-    }
-
-    function resizeGrid() {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const mobile = vw < 700;
-      cols = mobile ? clamp(Math.floor(vw / 6.2), 56, 96) : clamp(Math.floor(vw / 8.2), 96, 156);
-      rows = mobile ? clamp(Math.floor(vh / 11.5), 34, 62) : clamp(Math.floor(vh / 14.5), 34, 58);
-
-      const fontSize = Math.min(vw / (cols * 0.62), vh / (rows * 1.04));
-      screen.style.fontSize = Math.max(5, fontSize) + "px";
-      initStars(mobile ? 110 : 210);
-    }
-
-    function blinkAmount(cyc) {
-      if (cyc < 1.6) return 1.0;
-      if (cyc < 3.4) return 1.0 - smoothstep(0, 1, (cyc - 1.6) / 1.8);
-      if (cyc >= 8.4 && cyc <= 9.0) return Math.sin(((cyc - 8.4) / 0.6) * Math.PI);
-      if (cyc >= 27.8) return smoothstep(0, 1, (cyc - 27.8) / 2.2);
-      return 0.0;
-    }
-
-    function lubDub(t) {
-      const p = t % 1.06;
-      const lub = Math.exp(-Math.pow((p - 0.14) / 0.052, 2));
-      const dub = 0.72 * Math.exp(-Math.pow((p - 0.33) / 0.048, 2));
-      return lub + dub;
-    }
-
-    function heartVal(x, y) {
-      const a = x * x + y * y - 1.0;
-      return a * a * a - x * x * y * y * y;
-    }
-
-    // Optional Web Audio heartbeat during heart scene
-    let audioCtx = null;
-    let soundOn = false;
-    let lastBeatIdx = -1;
-
-    function playBeat(strength) {
-      if (!soundOn) return;
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(68, now);
-      osc.frequency.exponentialRampToValueAtTime(34, now + 0.14);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.14 * strength, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.24);
-    }
-
+    let w = 0, h = 0, dpr = 1;
     let paused = false;
     let simTime = 0;
     let lastTs = 0;
     let hudTimer = null;
 
+    const stars = Array.from({ length: 140 }, (_, i) => {
+      const s = Math.sin(i * 91.7) * 43758.5453;
+      const r1 = s - Math.floor(s);
+      const s2 = Math.sin(i * 37.3 + 11) * 43758.5453;
+      const r2 = s2 - Math.floor(s2);
+      return {
+        x: r1,
+        y: r2,
+        r: 0.8 + (i % 4) * 0.65,
+        speed: 2.2 + (i % 7) * 0.8,
+        phase: i * 1.17
+      };
+    });
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function smoothstep(e0, e1, x) {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0 || 1e-6)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function blinkAmount(cyc) {
+      if (cyc < 1.5) return 1;
+      if (cyc < 3.2) return 1 - smoothstep(0, 1, (cyc - 1.5) / 1.7);
+      if (cyc >= 8.3 && cyc <= 8.9) return Math.sin(((cyc - 8.3) / 0.6) * Math.PI);
+      if (cyc >= 27.6) return smoothstep(0, 1, (cyc - 27.6) / 2.4);
+      return 0;
+    }
+
+    function lubDub(t) {
+      const p = t % 1.05;
+      const lub = Math.exp(-Math.pow((p - 0.14) / 0.055, 2));
+      const dub = 0.72 * Math.exp(-Math.pow((p - 0.34) / 0.05, 2));
+      return lub + dub;
+    }
+
     function bumpHud() {
       hud.classList.remove("hidden");
       clearTimeout(hudTimer);
-      hudTimer = setTimeout(() => hud.classList.add("hidden"), 2600);
+      hudTimer = setTimeout(() => hud.classList.add("hidden"), 2500);
     }
 
     document.addEventListener("pointerdown", bumpHud);
@@ -174,188 +126,189 @@
       playBtn.textContent = paused ? "Davam" : "Pauza";
       bumpHud();
     });
-    soundBtn.addEventListener("click", (e) => {
+    heartBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      soundOn = !soundOn;
-      soundBtn.textContent = soundOn ? "Səs: Açıq" : "Səs: Bağlı";
-      if (soundOn && !audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      bumpHud();
-    });
-    heartJumpBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const k = Math.floor(simTime / 30);
-      simTime = k * 30 + 18.0;
+      simTime = Math.floor(simTime / 30) * 30 + 18;
       bumpHud();
     });
 
-    function render(t) {
-      const cyc = t % 30.0;
-      let zoom = 1.0, heartMix = 0.0;
-      if (cyc < 11.5) {
-        zoom = 1.0; heartMix = 0.0;
-      } else if (cyc < 17.5) {
-        const k = smoothstep(0, 1, (cyc - 11.5) / 6.0);
-        zoom = 1.0 + k * 4.6;
-        heartMix = smoothstep(0.58, 1.0, k);
-      } else if (cyc < 26.5) {
-        zoom = 5.6; heartMix = 1.0;
-      } else {
-        const k = smoothstep(0, 1, (cyc - 26.5) / 3.5);
-        zoom = 5.6 - k * 4.6;
-        heartMix = 1.0 - smoothstep(0, 0.42, k);
-      }
+    function drawHeart(cx, cy, size, pulse) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(size, size);
 
-      const pulse = lubDub(t);
-      if (heartMix > 0.4) {
-        const beatSlot = Math.floor(t / 1.06);
-        if (beatSlot !== lastBeatIdx) {
-          lastBeatIdx = beatSlot;
-          playBeat(1.0);
-          setTimeout(() => playBeat(0.65), 200);
-        }
-      }
+      const glow = ctx.createRadialGradient(0, 0, size * 0.1, 0, 0, size * 1.45);
+      glow.addColorStop(0, `rgba(255, 70, 165, ${0.42 + 0.25 * pulse})`);
+      glow.addColorStop(1, "rgba(255, 70, 165, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 1.45, 0, Math.PI * 2);
+      ctx.fill();
 
-      const gx = 0.09 * Math.sin(t * 0.65);
-      const gy = 0.025 * Math.cos(t * 0.48);
-      const blink = blinkAmount(cyc);
-      const lidOpen = Math.max(0.02, 1.0 - blink * 0.98);
+      ctx.beginPath();
+      ctx.moveTo(0, 0.35);
+      ctx.bezierCurveTo(-0.55, -0.15, -0.95, 0.35, -0.45, 0.85);
+      ctx.bezierCurveTo(-0.18, 1.12, 0, 0.92, 0, 0.78);
+      ctx.bezierCurveTo(0, 0.92, 0.18, 1.12, 0.45, 0.85);
+      ctx.bezierCurveTo(0.95, 0.35, 0.55, -0.15, 0, 0.35);
+      ctx.closePath();
 
-      const aspect = (rows / cols) * 1.95;
-      const heartScale = 1.0 + 0.14 * pulse;
-      const heartFit = Math.min(cols * 0.45, rows * 0.92);
+      const grad = ctx.createLinearGradient(-0.5, -0.2, 0.5, 1.1);
+      grad.addColorStop(0, "#ff8ec7");
+      grad.addColorStop(0.55, "#ff2e93");
+      grad.addColorStop(1, "#c4005d");
+      ctx.fillStyle = grad;
+      ctx.fill();
 
-      const lines = new Array(rows);
-      for (let r = 0; r < rows; r++) {
-        const nyRaw = (r / (rows - 1)) * 2 - 1;
-        const nyEye = nyRaw * aspect;
-        const weave = 0.92 + 0.08 * Math.sin(r * 1.65);
-
-        let rowHtml = "";
-        let lastCol = "";
-        let run = "";
-
-        for (let c = 0; c < cols; c++) {
-          const nx = (c / (cols - 1)) * 2 - 1;
-          const x = (nx - gx) * zoom;
-          const y = (nyEye - gy) * zoom;
-
-          const eyeEnv = Math.exp(-Math.pow(x * 0.95, 2) * 1.55);
-          const lidY = 0.31 * lidOpen * eyeEnv + 0.015;
-          const insideEye = Math.abs(y) <= lidY;
-
-          const upperLen = 0.24 * eyeEnv * (0.65 + 0.35 * Math.cos(x * 2.6));
-          const lowerLen = 0.11 * eyeEnv * (0.7 + 0.3 * Math.cos(x * 2.5));
-          const lashU = 0.5 + 0.5 * Math.sin((x - 0.16 * Math.sign(x)) * 88 + 0.55 * Math.sin(x * 14));
-          const lashD = 0.5 + 0.5 * Math.sin(x * 74 + 0.35 * Math.sin(x * 10));
-          const lashes =
-            (y < -lidY && y > -(lidY + upperLen) && lashU > 0.22 && Math.abs(x) < 1.16) ||
-            (y > lidY && y < lidY + lowerLen && lashD > 0.42 && Math.abs(x) < 0.95);
-
-          const browY = -0.66 - 0.10 * Math.exp(-Math.pow((x - 0.18) * 1.5, 2)) + 0.19 * x * x;
-          const browTaper = clamp(1.0 - Math.pow(Math.abs(x) / 1.18, 2.2), 0, 1);
-          const browHalf = 0.078 * browTaper + 0.008;
-          const browDist = Math.abs(y - browY);
-          const browFibers = 0.55 + 0.45 * Math.sin(x * 96 - y * 46 + 0.4 * Math.cos(x * 8));
-          const browMask = browDist < browHalf && Math.abs(x) < 1.18 && browFibers > 0.14;
-          const browShadow = 1.0 - 0.26 * Math.exp(-Math.pow(browDist / (browHalf + 1e-4), 2)) * browTaper;
-
-          const rad = Math.hypot(x, y * 1.05);
-          const ang = Math.atan2(y, x);
-          const pupil = rad < 0.175;
-          const irisRing = smoothstep(0.165, 0.215, rad) * (1 - smoothstep(0.50, 0.58, rad));
-          const limbal = smoothstep(0.47, 0.54, rad) * (1 - smoothstep(0.57, 0.61, rad));
-          const fibers = 0.52 + 0.48 * Math.sin(ang * 60 + rad * 30 - t * 0.8);
-          const goldCore = Math.exp(-Math.pow(rad - 0.27, 2) / 0.022);
-          const sclera = insideEye && rad >= 0.50;
-          const scleraShade = clamp(1.04 - Math.abs(x) * 0.24 - (Math.abs(y) / (lidY + 0.02)) * 0.18, 0.64, 1.0);
-
-          const catch1 = Math.exp(-(Math.pow(x - 0.10, 2) + Math.pow(y + 0.09, 2)) / 0.0055);
-          const catch2 = Math.exp(-(Math.pow(x + 0.08, 2) + Math.pow(y - 0.08, 2)) / 0.0028) * 0.7;
-          const catchlight = clamp(catch1 + catch2, 0, 1);
-
-          let er = 255 * irisRing * (0.72 + 0.28 * fibers) + 48 * goldCore;
-          let eg = 205 * irisRing * (0.58 + 0.42 * fibers) + 30 * goldCore;
-          let eb = 22 * irisRing * (0.25 + 0.75 * fibers);
-
-          if (limbal > 0.25) { er *= 0.28; eg *= 0.22; eb *= 0.14; }
-          if (sclera) { er = 248 * scleraShade; eg = 238 * scleraShade; eb = 226 * scleraShade; }
-          if (!insideEye && !lashes && !browMask) {
-            const sg = (0.94 + 0.06 * Math.cos(nx * 1.8) - 0.05 * clamp(nyRaw, -0.6, 0.8)) * browShadow;
-            er = 232 * sg; eg = 174 * sg; eb = 140 * sg;
-          }
-          if (browMask) { er = 112 + 52 * browFibers; eg = 58 + 28 * browFibers; eb = 34 + 14 * browFibers; }
-          if (lashes || (insideEye && pupil)) { er = 12; eg = 9; eb = 13; }
-          if (insideEye) {
-            er = clamp(er + 255 * catchlight, 0, 255);
-            eg = clamp(eg + 250 * catchlight, 0, 255);
-            eb = clamp(eb + 240 * catchlight, 0, 255);
-          }
-
-          // Heart + twinkling stars
-          const hx = ((c - (cols - 1) * 0.5) / (heartFit * 0.42)) / heartScale;
-          const hy = (-((r - (rows - 1) * 0.5) / (heartFit * 0.42)) * 0.96 + 0.16) / heartScale;
-          const hv = heartVal(hx * 1.15, (hy + 0.10) * 1.15);
-          const inHeart = hv <= 0;
-
-          let starGlow = 0;
-          for (let i = 0; i < starX.length; i++) {
-            const dx = nx - starX[i];
-            const dy = nyRaw - starY[i];
-            const d2 = dx * dx + dy * dy * 1.8;
-            if (d2 < 0.0022) {
-              const tw = Math.pow(0.5 + 0.5 * Math.sin(t * starSpeed[i] + starPhase[i]), 2.2);
-              starGlow += Math.exp(-d2 * 1800) * tw * starBright[i];
-            }
-          }
-
-          const aura = Math.exp(-Math.max(0, hv) * 2.4) * (0.6 + 0.4 * pulse);
-          const spec = Math.exp(-(Math.pow(hx + 0.25, 2) + Math.pow(hy - 0.22, 2)) / 0.14);
-
-          let sr = clamp(18 + starGlow * 230 + aura * 130, 0, 255);
-          let sg2 = clamp(11 + starGlow * 205 + aura * 34, 0, 255);
-          let sb = clamp(38 + starGlow * 255 + aura * 105, 0, 255);
-
-          if (inHeart) {
-            sr = clamp(236 + 19 * pulse + 25 * spec, 0, 255);
-            sg2 = clamp(92 + 45 * pulse + 95 * spec, 0, 255);
-            sb = clamp(165 + 35 * pulse + 85 * spec, 0, 255);
-          }
-
-          const rr = clamp(Math.round((er * (1 - heartMix) + sr * heartMix) * weave), 0, 255);
-          const gg = clamp(Math.round((eg * (1 - heartMix) + sg2 * heartMix) * weave), 0, 255);
-          const bb = clamp(Math.round((eb * (1 - heartMix) + sb * heartMix) * weave), 0, 255);
-
-          const lum = (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
-          const ch = RAMP[clamp(Math.floor(lum * (RAMP.length - 1)), 0, RAMP.length - 1)];
-          const colKey = `${rr},${gg},${bb}`;
-
-          if (colKey !== lastCol) {
-            if (run) rowHtml += `<span style="color:rgb(${lastCol})">${run}</span>`;
-            lastCol = colKey;
-            run = ch;
-          } else {
-            run += ch;
-          }
-        }
-        if (run) rowHtml += `<span style="color:rgb(${lastCol})">${run}</span>`;
-        lines[r] = rowHtml;
-      }
-      screen.innerHTML = lines.join("\n");
+      ctx.fillStyle = "rgba(255,255,255,0.45)";
+      ctx.beginPath();
+      ctx.ellipse(-0.34, 0.52, 0.14, 0.07, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
-    function loop(ts) {
+    function drawEye(t, cyc, zoom) {
+      const cx = w * 0.5 + Math.sin(t * 0.65) * w * 0.04;
+      const cy = h * 0.5 + Math.cos(t * 0.48) * h * 0.02;
+      const baseR = Math.min(w, h) * 0.24 * zoom;
+
+      const skinGrad = ctx.createLinearGradient(0, 0, 0, h);
+      skinGrad.addColorStop(0, "#e5ad86");
+      skinGrad.addColorStop(0.55, "#d8986e");
+      skinGrad.addColorStop(1, "#b87650");
+      ctx.fillStyle = skinGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.save();
+      ctx.strokeStyle = "#5b2d18";
+      ctx.lineWidth = Math.max(8, baseR * 0.16);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cx - baseR * 1.45, cy - baseR * 0.72);
+      ctx.quadraticCurveTo(cx, cy - baseR * 1.38, cx + baseR * 1.45, cy - baseR * 0.68);
+      ctx.stroke();
+      ctx.restore();
+
+      const blink = blinkAmount(cyc);
+      const open = Math.max(0.03, 1 - blink * 0.97);
+      const lidH = baseR * 0.68 * open;
+
+      ctx.strokeStyle = "#160d0b";
+      ctx.lineWidth = Math.max(1.5, baseR * 0.022);
+      for (let i = -18; i <= 18; i++) {
+        const k = i / 18;
+        const x0 = cx + k * baseR * 1.32;
+        const y0 = cy - lidH * Math.cos(k * Math.PI * 0.5);
+        const len = baseR * (0.34 - Math.abs(k) * 0.16);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x0 + k * len * 0.45, y0 - len);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx - baseR * 1.38, cy);
+      ctx.quadraticCurveTo(cx, cy - lidH * 1.35, cx + baseR * 1.38, cy);
+      ctx.quadraticCurveTo(cx, cy + lidH * 1.25, cx - baseR * 1.38, cy);
+      ctx.closePath();
+      ctx.clip();
+
+      ctx.fillStyle = "#f7f1e5";
+      ctx.fillRect(cx - baseR * 1.6, cy - baseR * 1.2, baseR * 3.2, baseR * 2.4);
+
+      const irisR = baseR * 0.72;
+      const irisGrad = ctx.createRadialGradient(cx, cy, irisR * 0.15, cx, cy, irisR);
+      irisGrad.addColorStop(0, "#fff078");
+      irisGrad.addColorStop(0.55, "#ffae00");
+      irisGrad.addColorStop(0.88, "#c96200");
+      irisGrad.addColorStop(1, "#3b1b04");
+      ctx.fillStyle = irisGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, irisR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(255, 244, 170, 0.35)";
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 64; i++) {
+        const a = (i / 64) * Math.PI * 2 + t * 0.15;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * irisR * 0.35, cy + Math.sin(a) * irisR * 0.35);
+        ctx.lineTo(cx + Math.cos(a) * irisR * 0.96, cy + Math.sin(a) * irisR * 0.96);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "#08060a";
+      ctx.beginPath();
+      ctx.arc(cx, cy, irisR * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
+      ctx.beginPath();
+      ctx.arc(cx + irisR * 0.24, cy - irisR * 0.24, irisR * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawSpace(t, pulse) {
+      const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.7);
+      bg.addColorStop(0, "#240a3a");
+      bg.addColorStop(0.6, "#10061e");
+      bg.addColorStop(1, "#06030c");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      for (const st of stars) {
+        const tw = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(t * st.speed + st.phase), 2);
+        ctx.fillStyle = `rgba(255, 235, 255, ${tw})`;
+        ctx.beginPath();
+        ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const heartSize = Math.min(w, h) * 0.18 * (1 + 0.16 * pulse);
+      drawHeart(w * 0.5, h * 0.56, heartSize, pulse);
+    }
+
+    function frame(ts) {
       if (!lastTs) lastTs = ts;
       const dt = Math.min(0.05, (ts - lastTs) / 1000);
       lastTs = ts;
       if (!paused) simTime += dt;
-      render(simTime);
-      requestAnimationFrame(loop);
+
+      const cyc = simTime % 30;
+      const pulse = lubDub(simTime);
+
+      let zoom = 1, mix = 0;
+      if (cyc < 11.5) {
+        zoom = 1; mix = 0;
+      } else if (cyc < 17.5) {
+        const k = smoothstep(0, 1, (cyc - 11.5) / 6);
+        zoom = 1 + k * 4.5;
+        mix = smoothstep(0.6, 1, k);
+      } else if (cyc < 26.5) {
+        zoom = 5.5; mix = 1;
+      } else {
+        const k = smoothstep(0, 1, (cyc - 26.5) / 3.5);
+        zoom = 5.5 - k * 4.5;
+        mix = 1 - smoothstep(0, 0.4, k);
+      }
+
+      drawEye(simTime, cyc, zoom);
+      if (mix > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = mix;
+        drawSpace(simTime, pulse);
+        ctx.restore();
+      }
+
+      requestAnimationFrame(frame);
     }
 
-    window.addEventListener("resize", resizeGrid);
-    resizeGrid();
+    window.addEventListener("resize", resize);
+    resize();
     bumpHud();
-    requestAnimationFrame(loop);
+    requestAnimationFrame(frame);
   </script>
 </body>
 </html>
